@@ -1,5 +1,7 @@
-fastapi
-uvicorn
-sqlalchemy
-pymysql
+django
+djangorestframework
+djangorestframework-simplejwt
+PyMySQL
 python-dotenv
+django-cors-headers
+cryptography
