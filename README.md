@@ -1,4 +1,4 @@
-<<<<<< feature/ui-backend-enhancements
+# feature/ui-backend-enhancements
 # Partzzo — Mobile Spare-Parts Marketplace
 
 A production-ready, role-based mobile spare-parts marketplace built with **Flutter (Dart)** and **Django + Django REST Framework + MySQL**, supporting **Admin**, **Dealer**, **Workshop**, and **User / Customer** profiles, transactional multi-seller checkout, an Admin CMS, reporting/audit logs, and a pluggable, grounded AI assistant.
@@ -180,4 +180,4 @@ This repository is organized into a monorepo structure containing both the mobil
 *   **Months 11-12 (Deployment):** UAT, staging deployment, and production launch.
 
 *For specific setup instructions, please refer to the README files within the `frontend` and `backend` directories.*
->>>>>> main
+## main
