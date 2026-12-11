@@ -36,6 +36,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   http: ^1.2.0
   shared_preferences: ^2.2.3
+  flutter_secure_storage: ^9.2.2
+  image_picker: ^1.1.2
   country_code_picker: ^3.4.1
 
 dev_dependencies:

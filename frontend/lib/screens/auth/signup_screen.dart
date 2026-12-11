@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
-import 'package:country_code_picker/country_code_picker.dart';
-import 'package:http/http.dart' as http;
 import 'dart:convert';
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../services/api_service.dart';
+import '../../widgets/common_widgets.dart';
+import '../../widgets/company_policies_screen.dart';
 import 'otp_verification_screen.dart';
-import 'login_screen.dart';
 
 class SignupScreen extends StatefulWidget {
   const SignupScreen({super.key});
@@ -15,436 +16,235 @@ class SignupScreen extends StatefulWidget {
 
 class _SignupScreenState extends State<SignupScreen> {
   final _formKey = GlobalKey<FormState>();
-  String _selectedRole = 'User';
-  final List<String> _roles = ['User', 'Workshop', 'Dealer'];
+  // Public roles ONLY: Admin is never offered on public signup
+  String _role = 'user';
+  final _nameCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
+  final _businessCtrl = TextEditingController();
+  final _addressCtrl = TextEditingController();
+  final _cityCtrl = TextEditingController();
+  final _stateCtrl = TextEditingController();
+  final _gstCtrl = TextEditingController();
 
-  final _nameController = TextEditingController();
-  final _emailController = TextEditingController();
-  final _phoneController = TextEditingController();
-  final _passwordController = TextEditingController();
-  final _businessNameController = TextEditingController();
+  XFile? _docFile;
+  Uint8List? _docPreview;
+  bool _loading = false;
+  String? _error;
 
-  bool _isLoading = false;
-  bool _obscurePassword = true;
-  String _selectedCountryCode = '+1';
+  bool get _isSeller => _role == 'dealer' || _role == 'workshop';
 
-  @override
-  void dispose() {
-    _nameController.dispose();
-    _emailController.dispose();
-    _phoneController.dispose();
-    _passwordController.dispose();
-    _businessNameController.dispose();
-    super.dispose();
+  Future<void> _pickDocument() async {
+    final picker = ImagePicker();
+    final picked = await picker.pickImage(source: ImageSource.gallery, maxWidth: 1600, imageQuality: 85);
+    if (picked != null) {
+      final bytes = await picked.readAsBytes();
+      setState(() {
+        _docFile = picked;
+        _docPreview = bytes;
+      });
+    }
   }
 
-  Future<void> _signup() async {
-    if (_formKey.currentState!.validate()) {
-      setState(() {
-        _isLoading = true;
-      });
+  Future<void> _submit() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
 
-      try {
-        final response = await ApiService.signup({
-          'name': _nameController.text.trim(),
-          'email': _emailController.text.trim(),
-          'phone_number': '$_selectedCountryCode${_phoneController.text.trim()}',
-          'password': _passwordController.text.trim(),
-          'role': _selectedRole,
-          'business_name': _selectedRole != 'User' ? _businessNameController.text.trim() : null,
-        });
+    try {
+      final fields = <String, String>{
+        'name': _nameCtrl.text.trim(),
+        'email': _emailCtrl.text.trim(),
+        'phone_number': _phoneCtrl.text.trim(),
+        'password': _passwordCtrl.text,
+        'role': _role,
+      };
+      if (_isSeller) {
+        fields['business_name'] = _businessCtrl.text.trim();
+        fields['address'] = _addressCtrl.text.trim();
+        fields['city'] = _cityCtrl.text.trim();
+        fields['state'] = _stateCtrl.text.trim();
+        fields['gst_or_tax_id'] = _gstCtrl.text.trim();
+      }
 
-        if (response.statusCode == 200 || response.statusCode == 201) {
-          if (!mounted) return;
-          
-          if (_selectedRole == 'User') {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(content: Text('OTP sent to your email')),
-            );
-            Navigator.of(context).pushReplacement(
-              MaterialPageRoute(
-                builder: (_) => OTPVerificationScreen(email: _emailController.text.trim()),
+      final resp = await ApiService.signup(fields, docFile: _docFile);
+      if (resp.statusCode == 201) {
+        final data = json.decode(resp.body) as Map<String, dynamic>;
+        if (!mounted) return;
+        if (_role == 'user') {
+          Navigator.pushReplacement(
+            context,
+            MaterialPageRoute(
+              builder: (_) => OtpVerificationScreen(
+                email: _emailCtrl.text.trim(),
+                devOtpHint: data['dev_otp']?.toString(),
               ),
-            );
-          } else {
-            // Workshop or Dealer
-            showDialog(
-              context: context,
-              builder: (ctx) => AlertDialog(
-                title: const Text('Registration Successful'),
-                content: const Text('Your account requires admin verification before you can log in.'),
-                actions: [
-                  TextButton(
-                    onPressed: () {
-                      Navigator.of(ctx).pop(); // close dialog
-                      Navigator.of(context).pushReplacement(
-                        MaterialPageRoute(builder: (_) => const LoginScreen()),
-                      );
-                    },
-                    child: const Text('OK'),
-                  )
-                ],
-              ),
-            );
-          }
+            ),
+          );
         } else {
-          final error = json.decode(response.body);
-          if (!mounted) return;
-          String errorMessage = 'Signup failed';
-          if (error is Map) {
-            if (error.containsKey('detail')) {
-              errorMessage = error['detail'];
-            } else if (error.values.isNotEmpty) {
-              final firstError = error.values.first;
-              if (firstError is List && firstError.isNotEmpty) {
-                errorMessage = firstError.first.toString();
-              } else {
-                errorMessage = firstError.toString();
-              }
-            }
-          }
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(errorMessage)),
+          showDialog(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Verification Submitted'),
+              content: Text(data['detail']?.toString() ?? 'Your business account is pending admin verification.'),
+              actions: [
+                FilledButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.pop(context);
+                  },
+                  child: const Text('Back to Login'),
+                ),
+              ],
+            ),
           );
         }
-      } catch (e) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Error: $e')),
-        );
-      } finally {
-        if (mounted) {
-          setState(() {
-            _isLoading = false;
-          });
-        }
+      } else {
+        setState(() => _error = ApiService.extractError(resp, fallback: 'Registration failed'));
       }
+    } catch (_) {
+      setState(() => _error = 'Network error. Please try again.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
   @override
-  @override
   Widget build(BuildContext context) {
-    bool requiresAdminConfirmation = _selectedRole == 'Workshop' || _selectedRole == 'Dealer';
-
     return Scaffold(
-      backgroundColor: Theme.of(context).colorScheme.surface,
-      body: SafeArea(
+      appBar: AppBar(title: const Text('Create Account')),
+      body: SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 500),
-            child: SingleChildScrollView(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Form(
+              key: _formKey,
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-              // Premium Header Section
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 32.0, vertical: 48.0),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      Theme.of(context).colorScheme.surfaceContainerHighest,
-                      Theme.of(context).colorScheme.surface,
-                    ],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
+                  const Text('Select Account Type', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final showIcons = constraints.maxWidth >= 380;
+                      return SegmentedButton<String>(
+                        showSelectedIcon: false,
+                        segments: [
+                          ButtonSegment(value: 'user', label: const Text('Customer', maxLines: 1, overflow: TextOverflow.ellipsis), icon: showIcons ? const Icon(Icons.person_outline, size: 18) : null),
+                          ButtonSegment(value: 'dealer', label: const Text('Dealer', maxLines: 1, overflow: TextOverflow.ellipsis), icon: showIcons ? const Icon(Icons.storefront_outlined, size: 18) : null),
+                          ButtonSegment(value: 'workshop', label: const Text('Workshop', maxLines: 1, overflow: TextOverflow.ellipsis), icon: showIcons ? const Icon(Icons.build_outlined, size: 18) : null),
+                        ],
+                        selected: {_role},
+                        onSelectionChanged: (s) => setState(() => _role = s.first),
+                      );
+                    },
                   ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Image.asset(
-                      'assets/logo2.jpeg',
-                      height: 64,
-                      width: 64,
-                      fit: BoxFit.contain,
+                  const SizedBox(height: 16),
+                  if (_error != null)
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 14),
+                      decoration: BoxDecoration(color: PartzzoColors.danger.withValues(alpha: 0.1), borderRadius: BorderRadius.circular(8)),
+                      child: Text(_error!, style: const TextStyle(color: PartzzoColors.danger)),
                     ),
-                    const SizedBox(height: 32),
+                  TextFormField(
+                    controller: _nameCtrl,
+                    decoration: const InputDecoration(labelText: 'Full Name', border: OutlineInputBorder()),
+                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Email Address', border: OutlineInputBorder()),
+                    validator: (v) => (v == null || !v.contains('@')) ? 'Valid email required' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'Phone Number', border: OutlineInputBorder()),
+                    validator: (v) => (v == null || v.trim().length < 8) ? 'Valid phone required' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: _passwordCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(labelText: 'Password (min 8 chars)', border: OutlineInputBorder()),
+                    validator: (v) => (v == null || v.length < 8) ? 'At least 8 characters' : null,
+                  ),
+                  if (_isSeller) ...[
+                    const Divider(height: 28),
                     Text(
-                      'Create\nAccount.',
-                      style: Theme.of(context).textTheme.displaySmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: Theme.of(context).colorScheme.onSurface,
-                            height: 1.1,
-                            letterSpacing: -1,
-                          ),
+                      _role == 'dealer' ? 'Dealer Business & KYC Details' : 'Workshop Details & Verification',
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                    ),
+                    const SizedBox(height: 4),
+                    Text('An Admin will review and verify your account before you can publish listings.', style: TextStyle(fontSize: 12, color: Colors.grey.shade600)),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _businessCtrl,
+                      decoration: InputDecoration(labelText: _role == 'dealer' ? 'Store / Business Name' : 'Workshop Name', border: const OutlineInputBorder()),
+                      validator: (v) => (_isSeller && (v == null || v.trim().isEmpty)) ? 'Required' : null,
                     ),
                     const SizedBox(height: 12),
-                    Text(
-                      'Join Partzzo today to get started',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                            fontWeight: FontWeight.w500,
-                          ),
+                    TextFormField(
+                      controller: _addressCtrl,
+                      decoration: const InputDecoration(labelText: 'Business Address', border: OutlineInputBorder()),
                     ),
-                  ],
-                ),
-              ),
-              
-              // Form Section
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 32.0),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      // Role Selection
-                      Text('I am a', style: TextStyle(fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.onSurface, fontSize: 16)),
-                      const SizedBox(height: 12),
-                      DropdownButtonFormField<String>(
-                        value: _selectedRole,
-                        decoration: InputDecoration(
-                          prefixIcon: Icon(Icons.person_outline, color: Theme.of(context).colorScheme.onSurfaceVariant, size: 22),
-                          filled: true,
-                          fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(16),
-                            borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 2),
-                          ),
-                          contentPadding: const EdgeInsets.symmetric(vertical: 20, horizontal: 20),
-                        ),
-                        icon: const Icon(Icons.keyboard_arrow_down_rounded),
-                        style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16, color: Theme.of(context).colorScheme.onSurface),
-                        items: _roles.map((String role) {
-                          return DropdownMenuItem<String>(
-                            value: role,
-                            child: Text(role),
-                          );
-                        }).toList(),
-                        onChanged: (String? newValue) {
-                          if (newValue != null) {
-                            setState(() {
-                              _selectedRole = newValue;
-                            });
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 24),
-                      
-                      // Common Fields
-                      _buildTextFormField(
-                        controller: _nameController,
-                        label: 'Full Name',
-                        icon: Icons.badge_outlined,
-                        validator: (value) {
-                          if (value == null || value.isEmpty) return 'Please enter your name';
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-                      
-                      _buildTextFormField(
-                        controller: _emailController,
-                        label: 'Email Address',
-                        icon: Icons.email_outlined,
-                        keyboardType: TextInputType.emailAddress,
-                        validator: (value) {
-                          if (value == null || value.isEmpty) return 'Please enter your email';
-                          if (!value.contains('@')) return 'Please enter a valid email';
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-
-                      _buildTextFormField(
-                        controller: _phoneController,
-                        label: 'Phone Number',
-                        icon: Icons.phone_outlined,
-                        keyboardType: TextInputType.phone,
-                        prefixIconWidget: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const SizedBox(width: 16),
-                            Icon(Icons.phone_outlined, color: Theme.of(context).colorScheme.onSurfaceVariant, size: 22),
-                            const SizedBox(width: 8),
-                            CountryCodePicker(
-                              onChanged: (CountryCode countryCode) {
-                                setState(() {
-                                  _selectedCountryCode = countryCode.dialCode!;
-                                });
-                              },
-                              initialSelection: _selectedCountryCode,
-                              favorite: const ['+1', '+44', '+91', '+971'],
-                              showCountryOnly: false,
-                              showOnlyCountryWhenClosed: false,
-                              alignLeft: false,
-                              textStyle: TextStyle(color: Theme.of(context).colorScheme.onSurface, fontWeight: FontWeight.w500, fontSize: 16),
-                              padding: EdgeInsets.zero,
-                            ),
-                            const SizedBox(width: 8),
-                            Container(width: 1, height: 24, color: Theme.of(context).colorScheme.outlineVariant),
-                            const SizedBox(width: 12),
-                          ],
-                        ),
-                        validator: (value) {
-                          if (value == null || value.isEmpty) return 'Please enter your phone number';
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-
-                      _buildTextFormField(
-                        controller: _passwordController,
-                        label: 'Password',
-                        icon: Icons.lock_outline,
-                        obscureText: _obscurePassword,
-                        suffixIcon: IconButton(
-                          icon: Icon(
-                            _obscurePassword ? Icons.visibility_off : Icons.visibility,
-                            color: Theme.of(context).colorScheme.onSurfaceVariant,
-                          ),
-                          onPressed: () {
-                            setState(() {
-                              _obscurePassword = !_obscurePassword;
-                            });
-                          },
-                        ),
-                        validator: (value) {
-                          if (value == null || value.isEmpty) return 'Please enter a password';
-                          if (value.length < 6) return 'Password must be at least 6 characters';
-                          return null;
-                        },
-                      ),
-                      const SizedBox(height: 16),
-
-                      // Conditional Fields for Workshop / Dealer
-                      if (requiresAdminConfirmation) ...[
-                        _buildTextFormField(
-                          controller: _businessNameController,
-                          label: '$_selectedRole Name',
-                          icon: Icons.business_outlined,
-                          validator: (value) {
-                            if (value == null || value.isEmpty) return 'Please enter your business name';
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 16),
-                        
-                        Container(
-                          padding: const EdgeInsets.all(16),
-                          decoration: BoxDecoration(
-                            color: Colors.amber.shade50,
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: Colors.amber.shade200, width: 1.5),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(Icons.info_outline, color: Colors.amber.shade700),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: Text(
-                                  'Your account will require admin confirmation before it is fully activated.',
-                                  style: TextStyle(fontSize: 14, color: Colors.amber.shade900, fontWeight: FontWeight.w500),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 16),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(child: TextFormField(controller: _cityCtrl, decoration: const InputDecoration(labelText: 'City', border: OutlineInputBorder()))),
+                        const SizedBox(width: 10),
+                        Expanded(child: TextFormField(controller: _stateCtrl, decoration: const InputDecoration(labelText: 'State', border: OutlineInputBorder()))),
                       ],
-
-                      const SizedBox(height: 24),
-                      _isLoading
-                          ? Center(child: CircularProgressIndicator(color: Theme.of(context).colorScheme.primary))
-                          : ElevatedButton(
-                              onPressed: _signup,
-                              style: ElevatedButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(vertical: 20),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                backgroundColor: Theme.of(context).colorScheme.primary,
-                                foregroundColor: Theme.of(context).colorScheme.onPrimary,
-                                elevation: 0,
-                              ),
-                              child: const Text(
-                                'Sign Up', 
-                                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, letterSpacing: 0.5),
-                              ),
-                            ),
-                      const SizedBox(height: 32),
-                      
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text('Already have an account? ', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 15)),
-                          GestureDetector(
-                            onTap: () {
-                              Navigator.of(context).pushReplacement(
-                                MaterialPageRoute(builder: (_) => const LoginScreen()),
-                              );
-                            },
-                            child: Text('Log in', style: TextStyle(fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.secondary, fontSize: 15)),
-                          ),
-                        ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      controller: _gstCtrl,
+                      decoration: const InputDecoration(labelText: 'GST / Tax ID (Optional)', border: OutlineInputBorder()),
+                    ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: _pickDocument,
+                      icon: const Icon(Icons.upload_file),
+                      label: Text(_docFile == null ? 'Upload Verification Document (Image)' : 'Selected: ${_docFile!.name}'),
+                    ),
+                    if (_docPreview != null) ...[
+                      const SizedBox(height: 8),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.memory(_docPreview!, height: 140, fit: BoxFit.cover),
                       ),
-                      const SizedBox(height: 48),
                     ],
+                  ],
+                  const SizedBox(height: 12),
+                  TextButton.icon(
+                    onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CompanyPoliciesScreen())),
+                    icon: const Icon(Icons.policy_outlined, size: 18),
+                    label: const Text('Review Terms & Conditions, Privacy Policy & Company Details', textAlign: TextAlign.center),
                   ),
-                ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 48,
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(backgroundColor: PartzzoColors.accent),
+                      onPressed: _loading ? null : _submit,
+                      child: _loading
+                          ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                          : Text(_isSeller ? 'Submit for Admin Verification' : 'Register & Verify Email'),
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTextFormField({
-    required TextEditingController controller,
-    required String label,
-    required IconData icon,
-    bool obscureText = false,
-    TextInputType keyboardType = TextInputType.text,
-    String? Function(String?)? validator,
-    Widget? suffixIcon,
-    Widget? prefixIconWidget,
-  }) {
-    return TextFormField(
-      controller: controller,
-      obscureText: obscureText,
-      keyboardType: keyboardType,
-      validator: validator,
-      style: const TextStyle(fontWeight: FontWeight.w500, fontSize: 16),
-      decoration: InputDecoration(
-        labelText: label,
-        labelStyle: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontWeight: FontWeight.w500),
-        prefixIcon: prefixIconWidget ?? Icon(icon, color: Theme.of(context).colorScheme.onSurfaceVariant, size: 22),
-        suffixIcon: suffixIcon,
-        filled: true,
-        fillColor: Theme.of(context).colorScheme.surfaceContainerHighest,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 2),
-        ),
-        errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: Colors.redAccent, width: 1.5),
-        ),
-        focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: const BorderSide(color: Colors.redAccent, width: 2),
-        ),
-        contentPadding: const EdgeInsets.symmetric(vertical: 20, horizontal: 20),
       ),
     );
   }
