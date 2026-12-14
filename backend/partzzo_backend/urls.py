@@ -1,10 +1,17 @@
 from django.conf import settings
 from django.conf.urls.static import static
 from django.contrib import admin
+from django.http import JsonResponse
 from django.urls import include, path
 from drf_spectacular.views import SpectacularAPIView, SpectacularRedocView, SpectacularSwaggerView
 
+
+def health_check(_request):
+    return JsonResponse({'status': 'ok', 'service': 'partzzo-api'})
+
+
 api_v1_patterns = [
+    path('health', health_check, name='health_check'),
     path('', include('accounts.urls')),
     path('', include('sellers.urls')),
     path('', include('vehicles.urls')),

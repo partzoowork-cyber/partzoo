@@ -136,6 +136,25 @@ AI runs strictly on the Django backend (`backend/ai_assistant/`). API keys are n
 
 ## Production Deployment Guide
 
+### Deploy Backend to Render (One-Click Blueprint)
+
+This repository includes [render.yaml](render.yaml) and [backend/build.sh](backend/build.sh):
+
+1. Go to [Render Dashboard](https://dashboard.render.com/) -> **New +** -> **Blueprint**.
+2. Connect your GitHub repository (`partzoo`) and select your branch (`feature/ui-backend-enhancements` or `main`).
+3. Render automatically provisions:
+   - **`partzzo-api`** (Django + Gunicorn Web Service, health check at `/api/v1/health`, Swagger docs at `/api/docs/`)
+   - **`partzzo-db`** (Managed PostgreSQL database wired via `DATABASE_URL`, or replace `DATABASE_URL` with your external MySQL `DB_*` variables)
+4. Once live (e.g. `https://partzzo-api.onrender.com`), point Flutter to your hosted backend:
+   ```powershell
+   flutter run --dart-define=API_BASE_URL=https://partzzo-api.onrender.com
+   # Or build a release APK:
+   flutter build apk --release --dart-define=API_BASE_URL=https://partzzo-api.onrender.com
+   ```
+5. *(Recommended)* Set `SEED_DEMO_DATA=false` after the first deploy, and configure `STORAGE_BACKEND=s3` or `gcs` for persistent media uploads.
+
+### Manual Production Checklist
+
 1. **Environment**: Set `DJANGO_DEBUG=False`, a strong random `DJANGO_SECRET_KEY`, explicit `DJANGO_ALLOWED_HOSTS`, and strict `CORS_ALLOWED_ORIGINS`.
 2. **HTTPS**: Enable `SECURE_SSL_REDIRECT=True`, `SESSION_COOKIE_SECURE=True`, `CSRF_COOKIE_SECURE=True` behind Nginx / Cloud Load Balancer with TLS.
 3. **Database**: Provision managed MySQL 8+ (Cloud SQL / RDS) with `utf8mb4` and automated backups; run `python manage.py migrate`.
